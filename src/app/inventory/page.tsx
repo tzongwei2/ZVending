@@ -104,6 +104,14 @@ function DrinkStockTab() {
   const [costPrice, setCostPrice] = useState("");
   const [discount, setDiscount] = useState("");
   const [quantity, setQuantity] = useState("");
+  const [cartonSizeMode, setCartonSizeMode] = useState("24");
+  const [customCartonSize, setCustomCartonSize] = useState("");
+
+  // Units per carton: preset value, or the custom number when "custom" is selected
+  const cartonSize =
+    cartonSizeMode === "custom"
+      ? Math.max(0, parseInt(customCartonSize) || 0)
+      : parseInt(cartonSizeMode);
 
   const { data: drinkSuppliers, isLoading } = useDrinkSuppliers();
   const { data: drinks } = useDrinks();
@@ -193,6 +201,11 @@ function DrinkStockTab() {
     const cartonCostPrice = parseFloat(formData.get("cost_price") as string);
     const discountAmount = parseFloat(formData.get("discount") as string) || 0;
 
+    if (!cartonSize || cartonSize < 1) {
+      toast.error("Please enter a valid carton size (units per carton).");
+      return;
+    }
+
     // Apply GST if enabled (9%), then subtract discount (applied after GST)
     const gstAppliedCostPrice = hasGST ? cartonCostPrice * 1.09 : cartonCostPrice;
     const finalCartonCostPrice = Math.max(0, gstAppliedCostPrice - discountAmount);
@@ -201,8 +214,8 @@ function DrinkStockTab() {
       await createDrinkSupplier.mutateAsync({
         drink_id: formData.get("drink_id") as string,
         supplier_id: formData.get("supplier_id") as string,
-        cost_price: finalCartonCostPrice / 24,  // Convert to per-unit price
-        quantity: cartonQuantity * 24,      // Convert to units
+        cost_price: finalCartonCostPrice / cartonSize,  // Convert to per-unit price
+        quantity: cartonQuantity * cartonSize,          // Convert to units
       });
       toast.success("Stock added successfully");
       setIsCreateOpen(false);
@@ -211,6 +224,8 @@ function DrinkStockTab() {
       setHasGST(false);
       setDiscount("");
       setQuantity("");
+      setCartonSizeMode("24");
+      setCustomCartonSize("");
     } catch {
       toast.error("Failed to add stock. Please check your inputs.");
     }
@@ -273,6 +288,8 @@ function DrinkStockTab() {
             setHasGST(false);
             setDiscount("");
             setQuantity("");
+            setCartonSizeMode("24");
+            setCustomCartonSize("");
           }
         }}>
           <DialogTrigger asChild>
@@ -320,6 +337,31 @@ function DrinkStockTab() {
                       ))}
                     </SelectContent>
                   </Select>
+                </div>
+                <div className="grid gap-2">
+                  <Label>Carton Size (Units per Carton)</Label>
+                  <Select value={cartonSizeMode} onValueChange={setCartonSizeMode}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Select carton size" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="24">24 units</SelectItem>
+                      <SelectItem value="12">12 units</SelectItem>
+                      <SelectItem value="6">6 units</SelectItem>
+                      <SelectItem value="custom">Custom...</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  {cartonSizeMode === "custom" && (
+                    <Input
+                      type="number"
+                      step="1"
+                      min="1"
+                      placeholder="Enter units per carton (e.g. 30)"
+                      value={customCartonSize}
+                      onChange={(e) => setCustomCartonSize(e.target.value)}
+                      required
+                    />
+                  )}
                 </div>
                 <div className="grid gap-2">
                   <Label htmlFor="cost_price">Cost Price (Per Carton)</Label>
@@ -405,9 +447,15 @@ function DrinkStockTab() {
                         <span className="font-semibold">Cost / Carton:</span>
                         <span className="font-semibold">${perCarton.toFixed(2)}</span>
                       </div>
-                      {cartons > 0 && (
+                      {cartonSize > 0 && (
+                        <div className="flex justify-between">
+                          <span className="text-muted-foreground">Cost / Unit (÷ {cartonSize}):</span>
+                          <span className="font-medium">${(perCarton / cartonSize).toFixed(4)}</span>
+                        </div>
+                      )}
+                      {cartons > 0 && cartonSize > 0 && (
                         <div className="flex justify-between border-t pt-1 mt-1">
-                          <span className="font-semibold">Order Total ({cartons} carton{cartons !== 1 ? "s" : ""}):</span>
+                          <span className="font-semibold">Order Total ({cartons} carton{cartons !== 1 ? "s" : ""} = {cartons * cartonSize} units):</span>
                           <span className="font-semibold">${orderTotal.toFixed(2)}</span>
                         </div>
                       )}
