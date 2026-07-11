@@ -102,6 +102,8 @@ function DrinkStockTab() {
   const [expandedDrinks, setExpandedDrinks] = useState<Set<string>>(new Set());
   const [hasGST, setHasGST] = useState(false);
   const [costPrice, setCostPrice] = useState("");
+  const [discount, setDiscount] = useState("");
+  const [quantity, setQuantity] = useState("");
 
   const { data: drinkSuppliers, isLoading } = useDrinkSuppliers();
   const { data: drinks } = useDrinks();
@@ -189,9 +191,11 @@ function DrinkStockTab() {
     const formData = new FormData(e.currentTarget);
     const cartonQuantity = parseInt(formData.get("quantity") as string);
     const cartonCostPrice = parseFloat(formData.get("cost_price") as string);
+    const discountAmount = parseFloat(formData.get("discount") as string) || 0;
 
-    // Apply GST if enabled (9%)
-    const finalCartonCostPrice = hasGST ? cartonCostPrice * 1.09 : cartonCostPrice;
+    // Apply GST if enabled (9%), then subtract discount (applied after GST)
+    const gstAppliedCostPrice = hasGST ? cartonCostPrice * 1.09 : cartonCostPrice;
+    const finalCartonCostPrice = Math.max(0, gstAppliedCostPrice - discountAmount);
 
     try {
       await createDrinkSupplier.mutateAsync({
@@ -205,6 +209,8 @@ function DrinkStockTab() {
       // Reset form state
       setCostPrice("");
       setHasGST(false);
+      setDiscount("");
+      setQuantity("");
     } catch {
       toast.error("Failed to add stock. Please check your inputs.");
     }
@@ -265,6 +271,8 @@ function DrinkStockTab() {
             // Reset form state when dialog closes
             setCostPrice("");
             setHasGST(false);
+            setDiscount("");
+            setQuantity("");
           }
         }}>
           <DialogTrigger asChild>
@@ -336,22 +344,19 @@ function DrinkStockTab() {
                       onCheckedChange={setHasGST}
                     />
                   </div>
-                  {hasGST && costPrice && parseFloat(costPrice) > 0 && (
-                    <div className="rounded-md bg-muted p-3 text-sm space-y-1">
-                      <div className="flex justify-between">
-                        <span className="text-muted-foreground">Original Cost:</span>
-                        <span className="font-medium">${parseFloat(costPrice).toFixed(2)}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-muted-foreground">GST (9%):</span>
-                        <span className="font-medium">+${(parseFloat(costPrice) * 0.09).toFixed(2)}</span>
-                      </div>
-                      <div className="flex justify-between border-t pt-1 mt-1">
-                        <span className="font-semibold">Total Cost:</span>
-                        <span className="font-semibold">${(parseFloat(costPrice) * 1.09).toFixed(2)}</span>
-                      </div>
-                    </div>
-                  )}
+                </div>
+                <div className="grid gap-2">
+                  <Label htmlFor="discount">Discount (Per Carton, applied after GST)</Label>
+                  <Input
+                    id="discount"
+                    name="discount"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    placeholder="0.00"
+                    value={discount}
+                    onChange={(e) => setDiscount(e.target.value)}
+                  />
                 </div>
                 <div className="grid gap-2">
                   <Label htmlFor="quantity">Quantity (Cartons)</Label>
@@ -362,9 +367,53 @@ function DrinkStockTab() {
                     step="1"
                     min="0"
                     placeholder="1"
+                    value={quantity}
+                    onChange={(e) => setQuantity(e.target.value)}
                     required
                   />
                 </div>
+                {costPrice && parseFloat(costPrice) > 0 && (hasGST || (discount && parseFloat(discount) > 0)) && (() => {
+                  const base = parseFloat(costPrice);
+                  const gstAmount = hasGST ? base * 0.09 : 0;
+                  const afterGst = base + gstAmount;
+                  const discountAmount = Math.min(afterGst, parseFloat(discount) || 0);
+                  const perCarton = afterGst - discountAmount;
+                  const cartons = Math.max(0, parseInt(quantity) || 0);
+                  const orderTotal = perCarton * cartons;
+                  return (
+                    <div className="rounded-md bg-muted p-3 text-sm space-y-1">
+                      <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                        Per Carton
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-muted-foreground">Original Cost:</span>
+                        <span className="font-medium">${base.toFixed(2)}</span>
+                      </div>
+                      {hasGST && (
+                        <div className="flex justify-between">
+                          <span className="text-muted-foreground">GST (9%):</span>
+                          <span className="font-medium">+${gstAmount.toFixed(2)}</span>
+                        </div>
+                      )}
+                      {discountAmount > 0 && (
+                        <div className="flex justify-between">
+                          <span className="text-muted-foreground">Discount:</span>
+                          <span className="font-medium">-${discountAmount.toFixed(2)}</span>
+                        </div>
+                      )}
+                      <div className="flex justify-between border-t pt-1 mt-1">
+                        <span className="font-semibold">Cost / Carton:</span>
+                        <span className="font-semibold">${perCarton.toFixed(2)}</span>
+                      </div>
+                      {cartons > 0 && (
+                        <div className="flex justify-between border-t pt-1 mt-1">
+                          <span className="font-semibold">Order Total ({cartons} carton{cartons !== 1 ? "s" : ""}):</span>
+                          <span className="font-semibold">${orderTotal.toFixed(2)}</span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
               <DialogFooter>
                 <Button type="button" variant="outline" onClick={() => setIsCreateOpen(false)}>
