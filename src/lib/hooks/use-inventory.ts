@@ -47,18 +47,27 @@ export function useCreateDrinkSupplier() {
     mutationFn: async (data: InsertTables<"drink_suppliers">) => {
       const supabase = createClient();
 
+      // cost_price is DECIMAL(10, 2) in the database, so round before matching -
+      // an unrounded value (e.g. 0.8204583333) never equals the stored 0.82 and
+      // would create a duplicate row at the same displayed price.
+      const costPrice = Math.round(data.cost_price * 100) / 100;
+      const payload = { ...data, cost_price: costPrice };
+
       // Check if drink-supplier combo exists with same cost_price
-      const { data: existing, error: fetchError } = await supabase
+      const { data: matches, error: fetchError } = await supabase
         .from("drink_suppliers")
         .select("id, quantity, cost_price")
         .eq("drink_id", data.drink_id)
         .eq("supplier_id", data.supplier_id)
-        .eq("cost_price", data.cost_price)
-        .maybeSingle();
+        .eq("cost_price", costPrice)
+        .order("created_at", { ascending: true })
+        .limit(1);
 
       if (fetchError) {
         throw fetchError;
       }
+
+      const existing = matches?.[0];
 
       if (existing) {
         // Same price exists - update quantity
@@ -75,7 +84,7 @@ export function useCreateDrinkSupplier() {
         // Different price or doesn't exist - create new record
         const { data: inserted, error: insertError } = await supabase
           .from("drink_suppliers")
-          .insert(data)
+          .insert(payload)
           .select()
           .single();
 
