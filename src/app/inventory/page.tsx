@@ -59,6 +59,9 @@ import {
 } from "@/lib/hooks/use-inventory";
 import { ActionsDropdown } from "@/components/ui/actions-dropdown";
 
+// Singapore Beverage Container Return Scheme deposit, charged per unit and not subject to GST
+const BCRS_FEE_PER_UNIT = 0.1;
+
 export default function InventoryPage() {
   return (
     <div>
@@ -101,6 +104,7 @@ function DrinkStockTab() {
   const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
   const [expandedDrinks, setExpandedDrinks] = useState<Set<string>>(new Set());
   const [hasGST, setHasGST] = useState(false);
+  const [hasBCRS, setHasBCRS] = useState(false);
   const [costPrice, setCostPrice] = useState("");
   const [discount, setDiscount] = useState("");
   const [quantity, setQuantity] = useState("");
@@ -206,9 +210,12 @@ function DrinkStockTab() {
       return;
     }
 
-    // Apply GST if enabled (9%), then subtract discount (applied after GST)
-    const gstAppliedCostPrice = hasGST ? cartonCostPrice * 1.09 : cartonCostPrice;
-    const finalCartonCostPrice = Math.max(0, gstAppliedCostPrice - discountAmount);
+    // Subtract discount, apply GST if enabled (9%) on the discounted price,
+    // then add BCRS deposit per unit (not subject to GST)
+    const discountedCostPrice = Math.max(0, cartonCostPrice - discountAmount);
+    const gstAppliedCostPrice = hasGST ? discountedCostPrice * 1.09 : discountedCostPrice;
+    const bcrsPerCarton = hasBCRS ? BCRS_FEE_PER_UNIT * cartonSize : 0;
+    const finalCartonCostPrice = gstAppliedCostPrice + bcrsPerCarton;
 
     try {
       await createDrinkSupplier.mutateAsync({
@@ -222,6 +229,7 @@ function DrinkStockTab() {
       // Reset form state
       setCostPrice("");
       setHasGST(false);
+      setHasBCRS(false);
       setDiscount("");
       setQuantity("");
       setCartonSizeMode("24");
@@ -286,6 +294,7 @@ function DrinkStockTab() {
             // Reset form state when dialog closes
             setCostPrice("");
             setHasGST(false);
+            setHasBCRS(false);
             setDiscount("");
             setQuantity("");
             setCartonSizeMode("24");
@@ -378,17 +387,7 @@ function DrinkStockTab() {
                   />
                 </div>
                 <div className="grid gap-2">
-                  <div className="flex items-center justify-between">
-                    <Label htmlFor="has_gst">Include GST (9%)</Label>
-                    <Switch
-                      id="has_gst"
-                      checked={hasGST}
-                      onCheckedChange={setHasGST}
-                    />
-                  </div>
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="discount">Discount (Per Carton, applied after GST)</Label>
+                  <Label htmlFor="discount">Discount (Per Carton, before GST)</Label>
                   <Input
                     id="discount"
                     name="discount"
@@ -399,6 +398,26 @@ function DrinkStockTab() {
                     value={discount}
                     onChange={(e) => setDiscount(e.target.value)}
                   />
+                </div>
+                <div className="grid gap-2">
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="has_gst">Include GST (9%)</Label>
+                    <Switch
+                      id="has_gst"
+                      checked={hasGST}
+                      onCheckedChange={setHasGST}
+                    />
+                  </div>
+                </div>
+                <div className="grid gap-2">
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="has_bcrs">Include BCRS Deposit ($0.10/unit, no GST)</Label>
+                    <Switch
+                      id="has_bcrs"
+                      checked={hasBCRS}
+                      onCheckedChange={setHasBCRS}
+                    />
+                  </div>
                 </div>
                 <div className="grid gap-2">
                   <Label htmlFor="quantity">Quantity (Cartons)</Label>
@@ -414,12 +433,14 @@ function DrinkStockTab() {
                     required
                   />
                 </div>
-                {costPrice && parseFloat(costPrice) > 0 && (hasGST || (discount && parseFloat(discount) > 0)) && (() => {
+                {costPrice && parseFloat(costPrice) > 0 && (hasGST || hasBCRS || (discount && parseFloat(discount) > 0)) && (() => {
                   const base = parseFloat(costPrice);
-                  const gstAmount = hasGST ? base * 0.09 : 0;
-                  const afterGst = base + gstAmount;
-                  const discountAmount = Math.min(afterGst, parseFloat(discount) || 0);
-                  const perCarton = afterGst - discountAmount;
+                  const discountAmount = Math.min(base, parseFloat(discount) || 0);
+                  const afterDiscount = base - discountAmount;
+                  const gstAmount = hasGST ? afterDiscount * 0.09 : 0;
+                  const afterGst = afterDiscount + gstAmount;
+                  const bcrsAmount = hasBCRS ? BCRS_FEE_PER_UNIT * cartonSize : 0;
+                  const perCarton = afterGst + bcrsAmount;
                   const cartons = Math.max(0, parseInt(quantity) || 0);
                   const orderTotal = perCarton * cartons;
                   return (
@@ -431,16 +452,22 @@ function DrinkStockTab() {
                         <span className="text-muted-foreground">Original Cost:</span>
                         <span className="font-medium">${base.toFixed(2)}</span>
                       </div>
+                      {discountAmount > 0 && (
+                        <div className="flex justify-between">
+                          <span className="text-muted-foreground">Discount:</span>
+                          <span className="font-medium">-${discountAmount.toFixed(2)}</span>
+                        </div>
+                      )}
                       {hasGST && (
                         <div className="flex justify-between">
                           <span className="text-muted-foreground">GST (9%):</span>
                           <span className="font-medium">+${gstAmount.toFixed(2)}</span>
                         </div>
                       )}
-                      {discountAmount > 0 && (
+                      {bcrsAmount > 0 && (
                         <div className="flex justify-between">
-                          <span className="text-muted-foreground">Discount:</span>
-                          <span className="font-medium">-${discountAmount.toFixed(2)}</span>
+                          <span className="text-muted-foreground">BCRS Deposit ({cartonSize} × $0.10):</span>
+                          <span className="font-medium">+${bcrsAmount.toFixed(2)}</span>
                         </div>
                       )}
                       <div className="flex justify-between border-t pt-1 mt-1">
@@ -675,6 +702,9 @@ function MachinePricingTab() {
     (mp) => mp.machine_id === selectedMachine
   );
 
+  const itemCount = filteredPrices?.length ?? 0;
+  const isDenseMachine = itemCount > 18;
+
   const selectedMachineData = machines?.find((m) => m.id === selectedMachine);
 
   const handleCreate = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -811,8 +841,11 @@ function MachinePricingTab() {
         </div>
       ) : (
         /* Vending Machine Planogram - styled like reference image */
-        <div className="flex justify-center">
-          <div className="relative w-full max-w-[420px]">
+        <div className="overflow-x-auto pb-4">
+          <div className={cn(
+            "relative mx-auto w-full",
+            isDenseMachine ? "min-w-[760px] max-w-[920px]" : "max-w-[420px]"
+          )}>
             {/* Machine Frame */}
             <div className="bg-white rounded-t-3xl rounded-b-xl shadow-2xl overflow-hidden border-2 border-slate-300">
               {/* Top Frame */}
@@ -832,16 +865,19 @@ function MachinePricingTab() {
                       Loading...
                     </div>
                   ) : (
-                    <div className="p-3 space-y-3 min-h-[320px]">
+                    <div className={cn(
+                      "p-3 min-h-[320px]",
+                      isDenseMachine ? "space-y-2" : "space-y-3"
+                    )}>
                       {/* Organize drinks into rows (shelves) */}
                       {(() => {
-                        const numRows = 3;
+                        const numRows = isDenseMachine ? 6 : 3;
                         const allItems = [...(filteredPrices || [])];
-                        // Calculate items per row to fit all drinks in exactly 3 rows
-                        const itemsPerRow = Math.max(5, Math.ceil(allItems.length / numRows));
+                        // Dense machines use more shelves so item artwork stays readable.
+                        const itemsPerRow = Math.max(isDenseMachine ? 8 : 5, Math.ceil(allItems.length / numRows));
                         const rows: (MachineDrinkPriceWithDetails | null)[][] = [];
 
-                        // Create exactly 3 rows of drinks
+                        // Create fixed display rows to mimic the physical machine shelves.
                         for (let i = 0; i < numRows; i++) {
                           const startIdx = i * itemsPerRow;
                           rows.push(allItems.slice(startIdx, startIdx + itemsPerRow));
@@ -851,10 +887,10 @@ function MachinePricingTab() {
                           <div key={rowIndex} className="relative">
                             {/* Shelf */}
                             <div
-                              className="grid gap-1.5"
+                              className={cn("grid", isDenseMachine ? "gap-2" : "gap-1.5")}
                               style={{ gridTemplateColumns: `repeat(${itemsPerRow}, minmax(0, 1fr))` }}
                             >
-                              {row.map((machineDrinkPrice, _) => machineDrinkPrice && (
+                              {row.map((machineDrinkPrice) => machineDrinkPrice && (
                                 <div
                                   key={machineDrinkPrice.id}
                                   className={cn(
@@ -866,7 +902,10 @@ function MachinePricingTab() {
                                   {/* Drink Container */}
                                   <div className="flex flex-col items-center w-full">
                                     {/* Drink Image */}
-                                    <div className="w-full h-20 flex items-end justify-center">
+                                    <div className={cn(
+                                      "w-full flex items-end justify-center",
+                                      isDenseMachine ? "h-16" : "h-20"
+                                    )}>
                                       {machineDrinkPrice.drink.image_url ? (
                                         <img
                                           src={machineDrinkPrice.drink.image_url}
@@ -878,7 +917,7 @@ function MachinePricingTab() {
                                       )}
                                     </div>
                                     {/* Price Tag */}
-                                    <div className="bg-white/90 rounded px-1.5 py-0.5 mt-1 shadow-sm">
+                                    <div className="bg-white/90 rounded px-1.5 py-0.5 mt-1 shadow-sm max-w-full">
                                       <p className="text-xs font-bold text-primary">
                                         ${machineDrinkPrice.selling_price.toFixed(2)}
                                       </p>
@@ -908,7 +947,7 @@ function MachinePricingTab() {
                               ))}
                               {/* Empty slots to fill the row */}
                               {Array.from({ length: Math.max(0, itemsPerRow - row.length) }).map((_, i) => (
-                                <div key={`empty-${rowIndex}-${i}`} className="h-[94px]" />
+                                <div key={`empty-${rowIndex}-${i}`} className={cn(isDenseMachine ? "h-[78px]" : "h-[94px]")} />
                               ))}
                             </div>
                             {/* Shelf Bar */}
