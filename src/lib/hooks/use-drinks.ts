@@ -17,6 +17,12 @@ export function useDrinks() {
   });
 }
 
+// Archived drinks have is_active = false. Treat a missing value as active so the
+// app keeps working if this code is deployed before the migration has run.
+export function isDrinkActive(drink: Drink) {
+  return drink.is_active !== false;
+}
+
 export function useDrink(id: string) {
   return useQuery({
     queryKey: ["drinks", id],

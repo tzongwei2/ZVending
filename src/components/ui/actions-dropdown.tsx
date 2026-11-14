@@ -7,13 +7,15 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { MoreHorizontal, Pencil, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface ActionsDropdownProps<T> {
   item: T;
   onEdit: (item: T) => void;
   onDelete: (item: T) => void;
+  onArchive?: (item: T) => void;
+  isArchived?: boolean;
   variant?: "ghost" | "secondary";
   size?: "default" | "sm";
   deleteLabel?: string;
@@ -24,6 +26,8 @@ export function ActionsDropdown<T>({
   item,
   onEdit,
   onDelete,
+  onArchive,
+  isArchived = false,
   variant = "ghost",
   size = "default",
   deleteLabel = "Delete",
@@ -45,6 +49,16 @@ export function ActionsDropdown<T>({
           <Pencil className="mr-2 h-4 w-4" />
           Edit
         </DropdownMenuItem>
+        {onArchive && (
+          <DropdownMenuItem onClick={() => onArchive(item)}>
+            {isArchived ? (
+              <ArchiveRestore className="mr-2 h-4 w-4" />
+            ) : (
+              <Archive className="mr-2 h-4 w-4" />
+            )}
+            {isArchived ? "Unarchive" : "Archive"}
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem
           onClick={() => onDelete(item)}
           className="text-destructive"

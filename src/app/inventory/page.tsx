@@ -42,7 +42,7 @@ import { Switch } from "@/components/ui/switch";
 import { Plus, MoreHorizontal, Pencil, Trash2, Search, ArrowUpDown, ArrowUp, ArrowDown, GlassWater, ChevronRight, ChevronDown } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-import { useDrinks } from "@/lib/hooks/use-drinks";
+import { useDrinks, isDrinkActive } from "@/lib/hooks/use-drinks";
 import { useSuppliers } from "@/lib/hooks/use-suppliers";
 import { useMachines } from "@/lib/hooks/use-machines";
 import {
@@ -329,7 +329,7 @@ function DrinkStockTab() {
                       <SelectValue placeholder="Select drink" />
                     </SelectTrigger>
                     <SelectContent>
-                      {drinks?.map((drink) => (
+                      {drinks?.filter(isDrinkActive).map((drink) => (
                         <SelectItem key={drink.id} value={drink.id}>
                           {drink.name}
                         </SelectItem>
@@ -803,7 +803,7 @@ function MachinePricingTab() {
                         <SelectValue placeholder="Select drink" />
                       </SelectTrigger>
                       <SelectContent>
-                        {drinks?.map((drink) => (
+                        {drinks?.filter(isDrinkActive).map((drink) => (
                           <SelectItem key={drink.id} value={drink.id}>
                             {drink.name}
                           </SelectItem>

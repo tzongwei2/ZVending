@@ -31,6 +31,7 @@ CREATE TABLE drinks (
     name TEXT NOT NULL,
     description TEXT,
     image_url TEXT,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,  -- FALSE = archived (hidden, kept for sales history)
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
