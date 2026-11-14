@@ -19,13 +19,13 @@ export type DrinkSupplierWithDetails = {
   quantity: number;
   created_at: string;
   updated_at: string;
-  drink: { id: string; name: string; image_url: string | null };
+  drink: { id: string; name: string; image_url: string | null; is_active?: boolean };
   supplier: { id: string; name: string };
 };
 
 const drinkSupplierSelect = `
   *,
-  drink:drinks(id, name, image_url),
+  drink:drinks(id, name, image_url, is_active),
   supplier:suppliers(id, name)
 `;
 

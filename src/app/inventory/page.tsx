@@ -100,6 +100,7 @@ function DrinkStockTab() {
   const [editing, setEditing] = useState<DrinkSupplierWithDetails | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<DrinkSupplierWithDetails | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
   const [sortField, setSortField] = useState<SortField>("drink");
   const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
   const [expandedDrinks, setExpandedDrinks] = useState<Set<string>>(new Set());
@@ -147,8 +148,12 @@ function DrinkStockTab() {
     return Array.from(drinkMap.values());
   })();
 
+  // Archived drinks are hidden unless toggled on; they may still hold leftover stock
+  const archivedCount = groupedDrinks.filter((group) => group.drink.is_active === false).length;
+
   // Filter and sort grouped data
   const filteredAndSortedData = groupedDrinks
+    .filter((group) => showArchived || group.drink.is_active !== false)
     .filter((group) => {
       if (!searchQuery) return true;
       const query = searchQuery.toLowerCase();
@@ -293,6 +298,12 @@ function DrinkStockTab() {
             className="pl-9"
           />
         </div>
+        {archivedCount > 0 && (
+          <div className="flex items-center gap-2">
+            <Switch id="show-archived-stock" checked={showArchived} onCheckedChange={setShowArchived} />
+            <Label htmlFor="show-archived-stock">Show archived ({archivedCount})</Label>
+          </div>
+        )}
         <Dialog open={isCreateOpen} onOpenChange={(open) => {
           setIsCreateOpen(open);
           if (!open) {
@@ -580,7 +591,12 @@ function DrinkStockTab() {
                           </div>
                         )}
                       </TableCell>
-                      <TableCell className="font-medium">{group.drink.name}</TableCell>
+                      <TableCell className="font-medium">
+                        {group.drink.name}
+                        {group.drink.is_active === false && (
+                          <Badge variant="secondary" className="ml-2">Archived</Badge>
+                        )}
+                      </TableCell>
                       <TableCell className="font-semibold">{group.totalQuantity}</TableCell>
                       <TableCell className="text-muted-foreground">
                         {group.suppliers.length} supplier{group.suppliers.length !== 1 ? "s" : ""}
