@@ -952,8 +952,11 @@ function MachinePricingTab() {
                                       </Badge>
                                     </div>
                                   )}
-                                  {/* Hover Actions */}
-                                  <div className="absolute -top-1 -right-1 opacity-0 group-hover:opacity-100 transition-opacity z-20">
+                                  {/* Hover Actions - stop clicks (incl. from the portaled menu) reaching the tile's edit handler */}
+                                  <div
+                                    className="absolute -top-1 -right-1 opacity-0 group-hover:opacity-100 transition-opacity z-20"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
                                     <ActionsDropdown
                                       item={machineDrinkPrice}
                                       onEdit={setEditing}
