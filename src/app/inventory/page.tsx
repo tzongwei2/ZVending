@@ -210,6 +210,11 @@ function DrinkStockTab() {
       return;
     }
 
+    if (!cartonQuantity || cartonQuantity < 1) {
+      toast.error("Please enter at least 1 carton.");
+      return;
+    }
+
     // Subtract discount, apply GST if enabled (9%) on the discounted price,
     // then add BCRS deposit per unit (not subject to GST)
     const discountedCostPrice = Math.max(0, cartonCostPrice - discountAmount);
@@ -426,7 +431,7 @@ function DrinkStockTab() {
                     name="quantity"
                     type="number"
                     step="1"
-                    min="0"
+                    min="1"
                     placeholder="1"
                     value={quantity}
                     onChange={(e) => setQuantity(e.target.value)}
