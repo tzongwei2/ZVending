@@ -20,6 +20,8 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { Badge } from "@/components/ui/badge";
 import { ActionsDropdown } from "@/components/ui/actions-dropdown";
 import { DeleteConfirmDialog } from "@/components/ui/delete-confirm-dialog";
 import { Plus, GlassWater } from "lucide-react";
@@ -29,18 +31,24 @@ import {
   useCreateDrink,
   useUpdateDrink,
   useDeleteDrink,
+  isDrinkActive,
 } from "@/lib/hooks/use-drinks";
 import type { Drink } from "@/types/database";
+import { cn } from "@/lib/utils";
 
 export default function DrinksPage() {
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [editingDrink, setEditingDrink] = useState<Drink | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<Drink | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
 
   const { data: drinks, isLoading, error } = useDrinks();
   const createDrink = useCreateDrink();
   const updateDrink = useUpdateDrink();
   const deleteDrink = useDeleteDrink();
+
+  const archivedCount = drinks?.filter((drink) => !isDrinkActive(drink)).length ?? 0;
+  const visibleDrinks = drinks?.filter((drink) => isDrinkActive(drink) !== showArchived);
 
   const handleCreate = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -87,6 +95,20 @@ export default function DrinksPage() {
     }
   };
   
+  const handleToggleArchive = async (drink: Drink) => {
+    const archiving = isDrinkActive(drink);
+
+    try {
+      await updateDrink.mutateAsync({
+        id: drink.id,
+        data: { is_active: !archiving },
+      });
+      toast.success(archiving ? `"${drink.name}" archived` : `"${drink.name}" restored`, { duration: 1500 });
+    } catch {
+      toast.error(archiving ? "Failed to archive drink" : "Failed to restore drink", { duration: 1500 });
+    }
+  };
+
   const handleDelete = async () => {
     if (!deleteConfirm) return;
 
@@ -95,7 +117,7 @@ export default function DrinksPage() {
       toast.success("Drink deleted successfully", { duration: 1500 });
       setDeleteConfirm(null);
     } catch {
-      toast.error("Failed to delete drink. It may have inventory or sales records.", { duration: 1500 });
+      toast.error("Cannot delete a drink with sales records. Archive it instead.", { duration: 2500 });
     }
   };
 
@@ -165,18 +187,25 @@ export default function DrinksPage() {
         </Dialog>
       </PageHeader>
 
+      {(archivedCount > 0 || showArchived) && (
+        <div className="mb-4 flex items-center gap-2">
+          <Switch id="show-archived" checked={showArchived} onCheckedChange={setShowArchived} />
+          <Label htmlFor="show-archived">Show archived ({archivedCount})</Label>
+        </div>
+      )}
+
       {isLoading ? (
         <div className="flex h-[200px] items-center justify-center text-muted-foreground">
           Loading...
         </div>
-      ) : drinks?.length === 0 ? (
+      ) : visibleDrinks?.length === 0 ? (
         <div className="flex h-[200px] items-center justify-center text-muted-foreground">
-          No drinks yet. Add your first drink.
+          {showArchived ? "No archived drinks." : "No drinks yet. Add your first drink."}
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-          {drinks?.map((drink) => (
-            <Card key={drink.id} className="overflow-hidden py-0">
+          {visibleDrinks?.map((drink) => (
+            <Card key={drink.id} className={cn("overflow-hidden py-0", !isDrinkActive(drink) && "opacity-60")}>
               <div className="relative aspect-square bg-muted">
                 {drink.image_url ? (
                   <img
@@ -194,6 +223,8 @@ export default function DrinksPage() {
                     item={drink}
                     onEdit={setEditingDrink}
                     onDelete={setDeleteConfirm}
+                    onArchive={handleToggleArchive}
+                    isArchived={!isDrinkActive(drink)}
                     variant="secondary"
                     size="sm"
                     className="shadow-sm"
@@ -201,7 +232,12 @@ export default function DrinksPage() {
                 </div>
               </div>
               <CardHeader className="p-3">
-                <CardTitle className="text-sm">{drink.name}</CardTitle>
+                <CardTitle className="text-sm">
+                  {drink.name}
+                  {!isDrinkActive(drink) && (
+                    <Badge variant="secondary" className="ml-2 align-middle">Archived</Badge>
+                  )}
+                </CardTitle>
                 {drink.description && (
                   <CardDescription className="line-clamp-2 text-xs">
                     {drink.description}

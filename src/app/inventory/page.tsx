@@ -42,7 +42,7 @@ import { Switch } from "@/components/ui/switch";
 import { Plus, MoreHorizontal, Pencil, Trash2, Search, ArrowUpDown, ArrowUp, ArrowDown, GlassWater, ChevronRight, ChevronDown } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-import { useDrinks } from "@/lib/hooks/use-drinks";
+import { useDrinks, isDrinkActive } from "@/lib/hooks/use-drinks";
 import { useSuppliers } from "@/lib/hooks/use-suppliers";
 import { useMachines } from "@/lib/hooks/use-machines";
 import {
@@ -58,6 +58,9 @@ import {
   type MachineDrinkPriceWithDetails,
 } from "@/lib/hooks/use-inventory";
 import { ActionsDropdown } from "@/components/ui/actions-dropdown";
+
+// Singapore Beverage Container Return Scheme deposit, charged per unit and not subject to GST
+const BCRS_FEE_PER_UNIT = 0.1;
 
 export default function InventoryPage() {
   return (
@@ -97,11 +100,23 @@ function DrinkStockTab() {
   const [editing, setEditing] = useState<DrinkSupplierWithDetails | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<DrinkSupplierWithDetails | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
   const [sortField, setSortField] = useState<SortField>("drink");
   const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
   const [expandedDrinks, setExpandedDrinks] = useState<Set<string>>(new Set());
   const [hasGST, setHasGST] = useState(false);
+  const [hasBCRS, setHasBCRS] = useState(false);
   const [costPrice, setCostPrice] = useState("");
+  const [discount, setDiscount] = useState("");
+  const [quantity, setQuantity] = useState("");
+  const [cartonSizeMode, setCartonSizeMode] = useState("24");
+  const [customCartonSize, setCustomCartonSize] = useState("");
+
+  // Units per carton: preset value, or the custom number when "custom" is selected
+  const cartonSize =
+    cartonSizeMode === "custom"
+      ? Math.max(0, parseInt(customCartonSize) || 0)
+      : parseInt(cartonSizeMode);
 
   const { data: drinkSuppliers, isLoading } = useDrinkSuppliers();
   const { data: drinks } = useDrinks();
@@ -133,8 +148,12 @@ function DrinkStockTab() {
     return Array.from(drinkMap.values());
   })();
 
+  // Archived drinks are hidden unless toggled on; they may still hold leftover stock
+  const archivedCount = groupedDrinks.filter((group) => group.drink.is_active === false).length;
+
   // Filter and sort grouped data
   const filteredAndSortedData = groupedDrinks
+    .filter((group) => showArchived || group.drink.is_active !== false)
     .filter((group) => {
       if (!searchQuery) return true;
       const query = searchQuery.toLowerCase();
@@ -189,22 +208,42 @@ function DrinkStockTab() {
     const formData = new FormData(e.currentTarget);
     const cartonQuantity = parseInt(formData.get("quantity") as string);
     const cartonCostPrice = parseFloat(formData.get("cost_price") as string);
+    const discountAmount = parseFloat(formData.get("discount") as string) || 0;
 
-    // Apply GST if enabled (9%)
-    const finalCartonCostPrice = hasGST ? cartonCostPrice * 1.09 : cartonCostPrice;
+    if (!cartonSize || cartonSize < 1) {
+      toast.error("Please enter a valid carton size (units per carton).");
+      return;
+    }
+
+    if (!cartonQuantity || cartonQuantity < 1) {
+      toast.error("Please enter at least 1 carton.");
+      return;
+    }
+
+    // Subtract discount, apply GST if enabled (9%) on the discounted price,
+    // then add BCRS deposit per unit (not subject to GST)
+    const discountedCostPrice = Math.max(0, cartonCostPrice - discountAmount);
+    const gstAppliedCostPrice = hasGST ? discountedCostPrice * 1.09 : discountedCostPrice;
+    const bcrsPerCarton = hasBCRS ? BCRS_FEE_PER_UNIT * cartonSize : 0;
+    const finalCartonCostPrice = gstAppliedCostPrice + bcrsPerCarton;
 
     try {
       await createDrinkSupplier.mutateAsync({
         drink_id: formData.get("drink_id") as string,
         supplier_id: formData.get("supplier_id") as string,
-        cost_price: finalCartonCostPrice / 24,  // Convert to per-unit price
-        quantity: cartonQuantity * 24,      // Convert to units
+        cost_price: finalCartonCostPrice / cartonSize,  // Convert to per-unit price
+        quantity: cartonQuantity * cartonSize,          // Convert to units
       });
       toast.success("Stock added successfully");
       setIsCreateOpen(false);
       // Reset form state
       setCostPrice("");
       setHasGST(false);
+      setHasBCRS(false);
+      setDiscount("");
+      setQuantity("");
+      setCartonSizeMode("24");
+      setCustomCartonSize("");
     } catch {
       toast.error("Failed to add stock. Please check your inputs.");
     }
@@ -259,12 +298,23 @@ function DrinkStockTab() {
             className="pl-9"
           />
         </div>
+        {archivedCount > 0 && (
+          <div className="flex items-center gap-2">
+            <Switch id="show-archived-stock" checked={showArchived} onCheckedChange={setShowArchived} />
+            <Label htmlFor="show-archived-stock">Show archived ({archivedCount})</Label>
+          </div>
+        )}
         <Dialog open={isCreateOpen} onOpenChange={(open) => {
           setIsCreateOpen(open);
           if (!open) {
             // Reset form state when dialog closes
             setCostPrice("");
             setHasGST(false);
+            setHasBCRS(false);
+            setDiscount("");
+            setQuantity("");
+            setCartonSizeMode("24");
+            setCustomCartonSize("");
           }
         }}>
           <DialogTrigger asChild>
@@ -290,7 +340,7 @@ function DrinkStockTab() {
                       <SelectValue placeholder="Select drink" />
                     </SelectTrigger>
                     <SelectContent>
-                      {drinks?.map((drink) => (
+                      {drinks?.filter(isDrinkActive).map((drink) => (
                         <SelectItem key={drink.id} value={drink.id}>
                           {drink.name}
                         </SelectItem>
@@ -314,6 +364,31 @@ function DrinkStockTab() {
                   </Select>
                 </div>
                 <div className="grid gap-2">
+                  <Label>Carton Size (Units per Carton)</Label>
+                  <Select value={cartonSizeMode} onValueChange={setCartonSizeMode}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Select carton size" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="24">24 units</SelectItem>
+                      <SelectItem value="12">12 units</SelectItem>
+                      <SelectItem value="6">6 units</SelectItem>
+                      <SelectItem value="custom">Custom...</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  {cartonSizeMode === "custom" && (
+                    <Input
+                      type="number"
+                      step="1"
+                      min="1"
+                      placeholder="Enter units per carton (e.g. 30)"
+                      value={customCartonSize}
+                      onChange={(e) => setCustomCartonSize(e.target.value)}
+                      required
+                    />
+                  )}
+                </div>
+                <div className="grid gap-2">
                   <Label htmlFor="cost_price">Cost Price (Per Carton)</Label>
                   <Input
                     id="cost_price"
@@ -328,6 +403,19 @@ function DrinkStockTab() {
                   />
                 </div>
                 <div className="grid gap-2">
+                  <Label htmlFor="discount">Discount (Per Carton, before GST)</Label>
+                  <Input
+                    id="discount"
+                    name="discount"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    placeholder="0.00"
+                    value={discount}
+                    onChange={(e) => setDiscount(e.target.value)}
+                  />
+                </div>
+                <div className="grid gap-2">
                   <div className="flex items-center justify-between">
                     <Label htmlFor="has_gst">Include GST (9%)</Label>
                     <Switch
@@ -336,22 +424,16 @@ function DrinkStockTab() {
                       onCheckedChange={setHasGST}
                     />
                   </div>
-                  {hasGST && costPrice && parseFloat(costPrice) > 0 && (
-                    <div className="rounded-md bg-muted p-3 text-sm space-y-1">
-                      <div className="flex justify-between">
-                        <span className="text-muted-foreground">Original Cost:</span>
-                        <span className="font-medium">${parseFloat(costPrice).toFixed(2)}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-muted-foreground">GST (9%):</span>
-                        <span className="font-medium">+${(parseFloat(costPrice) * 0.09).toFixed(2)}</span>
-                      </div>
-                      <div className="flex justify-between border-t pt-1 mt-1">
-                        <span className="font-semibold">Total Cost:</span>
-                        <span className="font-semibold">${(parseFloat(costPrice) * 1.09).toFixed(2)}</span>
-                      </div>
-                    </div>
-                  )}
+                </div>
+                <div className="grid gap-2">
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="has_bcrs">Include BCRS Deposit ($0.10/unit, no GST)</Label>
+                    <Switch
+                      id="has_bcrs"
+                      checked={hasBCRS}
+                      onCheckedChange={setHasBCRS}
+                    />
+                  </div>
                 </div>
                 <div className="grid gap-2">
                   <Label htmlFor="quantity">Quantity (Cartons)</Label>
@@ -360,11 +442,69 @@ function DrinkStockTab() {
                     name="quantity"
                     type="number"
                     step="1"
-                    min="0"
+                    min="1"
                     placeholder="1"
+                    value={quantity}
+                    onChange={(e) => setQuantity(e.target.value)}
                     required
                   />
                 </div>
+                {costPrice && parseFloat(costPrice) > 0 && (hasGST || hasBCRS || (discount && parseFloat(discount) > 0)) && (() => {
+                  const base = parseFloat(costPrice);
+                  const discountAmount = Math.min(base, parseFloat(discount) || 0);
+                  const afterDiscount = base - discountAmount;
+                  const gstAmount = hasGST ? afterDiscount * 0.09 : 0;
+                  const afterGst = afterDiscount + gstAmount;
+                  const bcrsAmount = hasBCRS ? BCRS_FEE_PER_UNIT * cartonSize : 0;
+                  const perCarton = afterGst + bcrsAmount;
+                  const cartons = Math.max(0, parseInt(quantity) || 0);
+                  const orderTotal = perCarton * cartons;
+                  return (
+                    <div className="rounded-md bg-muted p-3 text-sm space-y-1">
+                      <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                        Per Carton
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-muted-foreground">Original Cost:</span>
+                        <span className="font-medium">${base.toFixed(2)}</span>
+                      </div>
+                      {discountAmount > 0 && (
+                        <div className="flex justify-between">
+                          <span className="text-muted-foreground">Discount:</span>
+                          <span className="font-medium">-${discountAmount.toFixed(2)}</span>
+                        </div>
+                      )}
+                      {hasGST && (
+                        <div className="flex justify-between">
+                          <span className="text-muted-foreground">GST (9%):</span>
+                          <span className="font-medium">+${gstAmount.toFixed(2)}</span>
+                        </div>
+                      )}
+                      {bcrsAmount > 0 && (
+                        <div className="flex justify-between">
+                          <span className="text-muted-foreground">BCRS Deposit ({cartonSize} × $0.10):</span>
+                          <span className="font-medium">+${bcrsAmount.toFixed(2)}</span>
+                        </div>
+                      )}
+                      <div className="flex justify-between border-t pt-1 mt-1">
+                        <span className="font-semibold">Cost / Carton:</span>
+                        <span className="font-semibold">${perCarton.toFixed(2)}</span>
+                      </div>
+                      {cartonSize > 0 && (
+                        <div className="flex justify-between">
+                          <span className="text-muted-foreground">Cost / Unit (÷ {cartonSize}):</span>
+                          <span className="font-medium">${(perCarton / cartonSize).toFixed(4)}</span>
+                        </div>
+                      )}
+                      {cartons > 0 && cartonSize > 0 && (
+                        <div className="flex justify-between border-t pt-1 mt-1">
+                          <span className="font-semibold">Order Total ({cartons} carton{cartons !== 1 ? "s" : ""} = {cartons * cartonSize} units):</span>
+                          <span className="font-semibold">${orderTotal.toFixed(2)}</span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
               <DialogFooter>
                 <Button type="button" variant="outline" onClick={() => setIsCreateOpen(false)}>
@@ -451,7 +591,12 @@ function DrinkStockTab() {
                           </div>
                         )}
                       </TableCell>
-                      <TableCell className="font-medium">{group.drink.name}</TableCell>
+                      <TableCell className="font-medium">
+                        {group.drink.name}
+                        {group.drink.is_active === false && (
+                          <Badge variant="secondary" className="ml-2">Archived</Badge>
+                        )}
+                      </TableCell>
                       <TableCell className="font-semibold">{group.totalQuantity}</TableCell>
                       <TableCell className="text-muted-foreground">
                         {group.suppliers.length} supplier{group.suppliers.length !== 1 ? "s" : ""}
@@ -578,6 +723,9 @@ function MachinePricingTab() {
     (mp) => mp.machine_id === selectedMachine
   );
 
+  const itemCount = filteredPrices?.length ?? 0;
+  const isDenseMachine = itemCount > 18;
+
   const selectedMachineData = machines?.find((m) => m.id === selectedMachine);
 
   const handleCreate = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -671,7 +819,7 @@ function MachinePricingTab() {
                         <SelectValue placeholder="Select drink" />
                       </SelectTrigger>
                       <SelectContent>
-                        {drinks?.map((drink) => (
+                        {drinks?.filter(isDrinkActive).map((drink) => (
                           <SelectItem key={drink.id} value={drink.id}>
                             {drink.name}
                           </SelectItem>
@@ -714,8 +862,11 @@ function MachinePricingTab() {
         </div>
       ) : (
         /* Vending Machine Planogram - styled like reference image */
-        <div className="flex justify-center">
-          <div className="relative w-full max-w-[420px]">
+        <div className="overflow-x-auto pb-4">
+          <div className={cn(
+            "relative mx-auto w-full",
+            isDenseMachine ? "min-w-[760px] max-w-[920px]" : "max-w-[420px]"
+          )}>
             {/* Machine Frame */}
             <div className="bg-white rounded-t-3xl rounded-b-xl shadow-2xl overflow-hidden border-2 border-slate-300">
               {/* Top Frame */}
@@ -735,16 +886,19 @@ function MachinePricingTab() {
                       Loading...
                     </div>
                   ) : (
-                    <div className="p-3 space-y-3 min-h-[320px]">
+                    <div className={cn(
+                      "p-3 min-h-[320px]",
+                      isDenseMachine ? "space-y-2" : "space-y-3"
+                    )}>
                       {/* Organize drinks into rows (shelves) */}
                       {(() => {
-                        const numRows = 3;
+                        const numRows = isDenseMachine ? 6 : 3;
                         const allItems = [...(filteredPrices || [])];
-                        // Calculate items per row to fit all drinks in exactly 3 rows
-                        const itemsPerRow = Math.max(5, Math.ceil(allItems.length / numRows));
+                        // Dense machines use more shelves so item artwork stays readable.
+                        const itemsPerRow = Math.max(isDenseMachine ? 8 : 5, Math.ceil(allItems.length / numRows));
                         const rows: (MachineDrinkPriceWithDetails | null)[][] = [];
 
-                        // Create exactly 3 rows of drinks
+                        // Create fixed display rows to mimic the physical machine shelves.
                         for (let i = 0; i < numRows; i++) {
                           const startIdx = i * itemsPerRow;
                           rows.push(allItems.slice(startIdx, startIdx + itemsPerRow));
@@ -754,10 +908,10 @@ function MachinePricingTab() {
                           <div key={rowIndex} className="relative">
                             {/* Shelf */}
                             <div
-                              className="grid gap-1.5"
+                              className={cn("grid", isDenseMachine ? "gap-2" : "gap-1.5")}
                               style={{ gridTemplateColumns: `repeat(${itemsPerRow}, minmax(0, 1fr))` }}
                             >
-                              {row.map((machineDrinkPrice, _) => machineDrinkPrice && (
+                              {row.map((machineDrinkPrice) => machineDrinkPrice && (
                                 <div
                                   key={machineDrinkPrice.id}
                                   className={cn(
@@ -769,7 +923,10 @@ function MachinePricingTab() {
                                   {/* Drink Container */}
                                   <div className="flex flex-col items-center w-full">
                                     {/* Drink Image */}
-                                    <div className="w-full h-20 flex items-end justify-center">
+                                    <div className={cn(
+                                      "w-full flex items-end justify-center",
+                                      isDenseMachine ? "h-16" : "h-20"
+                                    )}>
                                       {machineDrinkPrice.drink.image_url ? (
                                         <img
                                           src={machineDrinkPrice.drink.image_url}
@@ -781,7 +938,7 @@ function MachinePricingTab() {
                                       )}
                                     </div>
                                     {/* Price Tag */}
-                                    <div className="bg-white/90 rounded px-1.5 py-0.5 mt-1 shadow-sm">
+                                    <div className="bg-white/90 rounded px-1.5 py-0.5 mt-1 shadow-sm max-w-full">
                                       <p className="text-xs font-bold text-primary">
                                         ${machineDrinkPrice.selling_price.toFixed(2)}
                                       </p>
@@ -795,8 +952,11 @@ function MachinePricingTab() {
                                       </Badge>
                                     </div>
                                   )}
-                                  {/* Hover Actions */}
-                                  <div className="absolute -top-1 -right-1 opacity-0 group-hover:opacity-100 transition-opacity z-20">
+                                  {/* Hover Actions - stop clicks (incl. from the portaled menu) reaching the tile's edit handler */}
+                                  <div
+                                    className="absolute -top-1 -right-1 opacity-0 group-hover:opacity-100 transition-opacity z-20"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
                                     <ActionsDropdown
                                       item={machineDrinkPrice}
                                       onEdit={setEditing}
@@ -811,7 +971,7 @@ function MachinePricingTab() {
                               ))}
                               {/* Empty slots to fill the row */}
                               {Array.from({ length: Math.max(0, itemsPerRow - row.length) }).map((_, i) => (
-                                <div key={`empty-${rowIndex}-${i}`} className="h-[94px]" />
+                                <div key={`empty-${rowIndex}-${i}`} className={cn(isDenseMachine ? "h-[78px]" : "h-[94px]")} />
                               ))}
                             </div>
                             {/* Shelf Bar */}
